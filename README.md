@@ -76,6 +76,12 @@ Values that are the same for every agent live once in
 `bootstrap.sh` merges it under each agent's conf; anything an agent conf sets
 non-empty wins. Keep Slack tokens out of it.
 
+For a full-access channel with `PROJECT_REPOS` (or `PROJECT_REPO`), the
+laptop deploy uses `~/.config/inputagents-gh-token` when neither `GH_TOKEN`
+nor `GITHUB_INTEGRATIONS` is configured. Give the `inputagents` account write
+access to each repository. Everyone in the bound channel can then ask the
+agent to push branches and open pull requests.
+
 ```bash
 VERCEL_TOKEN="…"; CLOUDFLARE_API_TOKEN="…"; CLOUDFLARE_ACCOUNT_ID="…"; HEROKU_API_KEY="…"; NEON_API_KEY="…"
 LORE_REMOTE="exedev@lore-host.exe.xyz:/srv/lore/repos"

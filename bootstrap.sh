@@ -131,6 +131,13 @@ cmd_deploy() {  # cmd_deploy [install.sh flags]
       else git clone -q '$BOOTSTRAP_REPO' ~/$REMOTE_DIR; fi" </dev/null
   fi
   log "running install.sh $* on $VM_HOST (conf passed over stdin, not argv)"
+  # Full-access project agents use the house GitHub account by default.
+  # An explicit token or exe.dev integration takes precedence.
+  local token_file="$HOME/.config/inputagents-gh-token"
+  if [ "${WORKSPACE_POLICY:-full}" = full ] && [ -n "${PROJECT_REPOS:-${PROJECT_REPO:-}}" ] &&
+     [ -z "${GH_TOKEN:-}${GITHUB_INTEGRATIONS:-}" ] && [ -s "$token_file" ]; then
+    printf '\nGH_TOKEN=%q\n' "$(<"$token_file")" >> "$MERGED"
+  fi
   ssh "$VM_HOST" "VM_NAME='$VM_NAME' ~/$REMOTE_DIR/install.sh $* --conf -" < "$MERGED"
 }
 

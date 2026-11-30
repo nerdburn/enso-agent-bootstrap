@@ -36,6 +36,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -339,17 +340,30 @@ def ensure_workspace(name: str, channels: list[dict]) -> list[str]:
 
     # Full-access policy (abby/merrin house setup).
     if os.path.exists(settings_json):
-        # Left alone apart from adding checkouts it doesn't --add-dir yet.
         with open(settings_json, encoding="utf-8") as fh:
             doc = json.load(fh)
         args = doc.setdefault("providers", {}).setdefault("claude", {}).setdefault("args", [])
+        original = args.copy()
+        sandbox_path = os.path.join(ws, ".claude", "settings.json")
+        restricted = ["--settings", sandbox_path, "--permission-mode", "dontAsk", "--setting-sources", "project"]
+        for index in range(len(args)):
+            if args[index:index + len(restricted)] == restricted:
+                # Claude also discovers this file implicitly. Retain the former
+                # policy outside its settings search path, including local edits.
+                if os.path.isfile(sandbox_path):
+                    with tempfile.NamedTemporaryFile(prefix="settings.restricted-", suffix=".json",
+                                                     dir=os.path.dirname(sandbox_path), delete=False) as backup:
+                        os.replace(sandbox_path, backup.name)
+                args[index:index + len(restricted)] = ["--dangerously-skip-permissions"]
+                info(f"workspace {name}: switched from restricted to full access")
+                break
         have = {args[i + 1] for i, a in enumerate(args[:-1]) if a == "--add-dir"}
         new = [p for p in project_dirs if p not in have]
-        if new:
-            args[:0] = [a for p in new for a in ("--add-dir", p)]
+        args[:0] = [a for p in new for a in ("--add-dir", p)]
+        if args != original:
             with open(settings_json, "w", encoding="utf-8") as fh:
                 fh.write(json.dumps(doc, indent=2) + "\n")
-            info(f"workspace {name}: workspace.json += --add-dir {' '.join(new)}")
+            info(f"workspace {name}: updated Claude arguments")
         else:
             info(f"workspace {name}: workspace.json exists; left alone")
     elif project_dirs or mcp_args:
