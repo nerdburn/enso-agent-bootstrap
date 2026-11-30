@@ -14,6 +14,15 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$here/common.sh"   # workflow.env plus sync_base, ticket, gist, operator
 cmd="${1:?usage: lore-bridge.sh dispatch|transition}"
 
+bridge="$here/lore_bridge.py"
+if [ -n "${LORE_QUEUE_LABEL:-}" ]; then
+  bridge="${LORE_QUEUE_BRIDGE:?committed dispatch requires its pinned Lore bridge}"
+  : "${LORE_BIN:?committed dispatch requires its matching Lore CLI}"
+fi
+if [ "$cmd" = queue-preview ]; then
+  exec python3 "$bridge" queue-preview
+fi
+
 if [ "$cmd" = dispatch ]; then
   # New tasks start from the local base branch: keep it at origin's.
   sync_base || true
@@ -121,16 +130,24 @@ print(" ".join(t["ref"] for t in json.load(sys.stdin)
       --message "Resumed automatically: its earlier stage results went stale after a workflow settings change." >&2 \
       && echo "$ref: rerouted (stale results)" >&2 || true
   done
-  active="$("$ENSO_BIN" task list --project "$ENSO_PROJECT" --workspace "$ENSO_WORKSPACE" --json \
+  counts="$("$ENSO_BIN" task list --project "$ENSO_PROJECT" --workspace "$ENSO_WORKSPACE" --json \
     | python3 -c 'import json, sys
 tasks = json.load(sys.stdin)
-print(sum(1 for t in tasks if t.get("stage") not in ("backlog", "blocked", "signoff", "done", "cancelled")))')"
+print(sum(t["stage"] not in ("backlog", "blocked", "signoff", "done", "cancelled") for t in tasks),
+      sum(t["stage"] in ("blocked", "signoff") for t in tasks))')"
+  read -r active waiting <<<"$counts"
   room=$(( WORKFLOW_WIP_LIMIT - active ))
   (( room < 0 )) && room=0
   (( room < LORE_MAX_NEW )) && LORE_MAX_NEW=$room
   export LORE_MAX_NEW
   # Choose the next ticket from Lore's goals (WORKFLOW_PICK=shadow|on; off by default).
-  python3 "$here/pick.py" >&2 || true
+  if [ -n "${LORE_QUEUE_LABEL:-}" ]; then
+    # The bridge takes the first eligible committed ticket, including unassigned work.
+    # Keep heartbeats and reconciliation running even when new admissions are on hold.
+    if (( waiting >= ${WORKFLOW_PICK_WAITING_MAX:-3} )); then LORE_MAX_NEW=0; fi
+  else
+    python3 "$here/pick.py" >&2 || true
+  fi
   # Remote workers: stop sandboxes whose task has moved on (best effort).
   if [ -x "$HOME/.local/bin/enso-worker" ] && [ -s "$HOME/.config/enso-agent/worker-jobs" ]; then
     "$HOME/.local/bin/enso-worker" sweep >&2 || true
@@ -141,7 +158,7 @@ fi
 # plain sentence (the details stay in the job log), and never fail the job: a failed job
 # posts enso's own traceback alert.
 err="$(mktemp)"; trap 'rm -f "$err"' EXIT
-if python3 "$here/lore_bridge.py" dispatch 2>"$err"; then exit 0; fi
+if python3 "$bridge" dispatch 2>"$err"; then exit 0; fi
 cat "$err" >&2
 mkdir -p "$here/state" 2>/dev/null || true
 last="$(grep -v '^\s' "$err" | tail -1)"; mark="$here/state/dispatch.error"

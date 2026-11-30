@@ -167,6 +167,10 @@ def main() -> None:
         "WORKFLOW_AGENT": env("AGENT_NAME"),
         "WORKFLOW_CI_WAIT": env("WORKFLOW_CI_WAIT", "2700"),
     }
+    queue_label = os.environ.get("LORE_QUEUE_LABEL", "").strip()
+    if queue_label:
+        settings.update(LORE_QUEUE_LABEL=queue_label, LORE_BIN=env("LORE_BIN"), LORE_QUEUE_BRIDGE=env("LORE_QUEUE_BRIDGE"))
+
     lines = ["# Rendered by enso-agent-bootstrap (lib/workflow.sh); re-running install rewrites it."]
     lines += [f"export {k}={shlex.quote(v)}" for k, v in settings.items()]
     if write(project_dir / "workflow.env", "\n".join(lines) + "\n"):
@@ -233,6 +237,9 @@ def main() -> None:
 
     agents = ws_dir / "AGENTS.md"
     section = Template((ROOT / "templates" / "AGENTS.workflow.md").read_text()).substitute(
+        QUEUE_INSTRUCTIONS=Template((ROOT / "templates" / "AGENTS.queue.md").read_text()).substitute(
+            QUEUE_LABEL=queue_label, LORE_PROJECT=lore_project,
+        ).strip() + "\n\n" if queue_label else "",
         LORE_ASSIGNEE=assignee,
         WORKFLOW_PROJECT=key,
         APPROVER_LABEL=approver_label,

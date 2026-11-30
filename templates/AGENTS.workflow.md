@@ -1,6 +1,6 @@
 ## Development workflow
 
-Lore tickets assigned to ${LORE_ASSIGNEE} run through the enso project `${WORKFLOW_PROJECT}`:
+${QUEUE_INSTRUCTIONS}Lore tickets assigned to ${LORE_ASSIGNEE} run through the enso project `${WORKFLOW_PROJECT}`:
 pm → build → review → publish (opens the PR) → qa → signoff → merge. The short route skips
 qa and signoff. Stage jobs do the work and post their own notices; in chat you route
 people's answers to the right task. Notices name only the Lore ticket (the title starts

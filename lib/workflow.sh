@@ -64,6 +64,12 @@ export LORE_MAX_NEW="${LORE_MAX_NEW:-1}"
 export WORKER_JOBS="${WORKER_JOBS:-}"   # stage jobs run by enso-worker (lib/worker.sh)
 export WORKER_PARALLEL="${WORKER_PARALLEL:-1}" WORKER_JOB_TIMEOUT="${WORKER_JOB_TIMEOUT:-10800}"
 
+export LORE_QUEUE_LABEL="${LORE_QUEUE_LABEL:-}"
+if [ -n "$LORE_QUEUE_LABEL" ]; then
+  queue_lore="$("$HERE/lib/queue-lore.sh")"
+  export LORE_BIN="$queue_lore/dist/cli.js"
+  export LORE_QUEUE_BRIDGE="$queue_lore/integrations/enso/lore_bridge.py"
+fi
 python3 "$HERE/lib/configure_workflow.py"
 
 # lore's bridge, pinned: the claim/unique-ref protocol has to match the installed lore.
