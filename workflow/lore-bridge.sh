@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Run lore's enso bridge (lore_bridge.py, fetched beside this script at a pinned commit)
-# with this project's settings.
+# Run Lore's Enso bridge with this project's settings. Committed queues use the
+# bridge shipped with the installed CLI.
 #
 #   ./lore-bridge.sh dispatch     the <prefix>-lore-dispatch job: heartbeat, admit, reconcile
 #   ./lore-bridge.sh transition   PROJECT.md after_transition hook
@@ -16,7 +16,7 @@ cmd="${1:?usage: lore-bridge.sh dispatch|transition}"
 
 bridge="$here/lore_bridge.py"
 if [ -n "${LORE_QUEUE_LABEL:-}" ]; then
-  bridge="${LORE_QUEUE_BRIDGE:?committed dispatch requires its pinned Lore bridge}"
+  bridge="${LORE_QUEUE_BRIDGE:?committed dispatch requires the installed Lore bridge}"
   : "${LORE_BIN:?committed dispatch requires its matching Lore CLI}"
 fi
 if [ "$cmd" = queue-preview ]; then
@@ -153,7 +153,7 @@ print(sum(t["stage"] not in ("backlog", "blocked", "signoff", "done", "cancelled
     "$HOME/.local/bin/enso-worker" sweep >&2 || true
   fi
 fi
-[ "$cmd" = dispatch ] || exec python3 "$here/lore_bridge.py" "$cmd"
+[ "$cmd" = dispatch ] || exec python3 "$bridge" "$cmd"
 # A crash in dispatch repeats every tick: tell the operator once a day per error, in one
 # plain sentence (the details stay in the job log), and never fail the job: a failed job
 # posts enso's own traceback alert.
