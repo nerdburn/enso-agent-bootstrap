@@ -64,7 +64,9 @@ export LORE_MAX_NEW="${LORE_MAX_NEW:-1}"
 export WORKER_JOBS="${WORKER_JOBS:-}"   # stage jobs run by enso-worker (lib/worker.sh)
 export WORKER_PARALLEL="${WORKER_PARALLEL:-1}" WORKER_JOB_TIMEOUT="${WORKER_JOB_TIMEOUT:-10800}"
 
-export LORE_QUEUE_LABEL="${LORE_QUEUE_LABEL:-}"
+queue_default=up-next
+if [ -n "$WORKFLOW_SIBLING_NOTE" ]; then queue_default="up-next-${WORKFLOW_PROJECT,,}"; fi
+export LORE_QUEUE_LABEL="${LORE_QUEUE_LABEL-$queue_default}"
 if [ -n "$LORE_QUEUE_LABEL" ]; then
   queue_lore="$("$HERE/lib/queue-lore.sh")"
   export LORE_BIN="$queue_lore/dist/cli.js"
