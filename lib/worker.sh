@@ -36,6 +36,7 @@ umask 077
   echo "WORKER_TIMEOUT=${WORKER_TIMEOUT:-4h}"
   echo "WORKER_MAX=${WORKER_MAX:-5}"
   echo "WORKER_SETUP=${WORKER_SETUP:-npm ci --no-audit --no-fund}"
+  [ -z "${WORKER_SENDGRID_REPO:-}" ] || echo "WORKER_SENDGRID_REPO=$WORKER_SENDGRID_REPO"
   if [ -n "$token" ]; then echo "CLAUDE_WORKER_TOKEN=$token"; fi
   if [ -n "$vtoken" ]; then echo "VERCEL_AUTH_TOKEN=$vtoken"; fi
 } > "$ENVF.tmp"

@@ -39,6 +39,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import uuid
 from pathlib import Path
 
 HOME = Path.home()
@@ -243,19 +244,54 @@ def turn_done(name: str, turn: int) -> bool:
     return sh(name, f"test -f {RUN}/turn-{turn}/done", check=False).returncode == 0
 
 
+def project_setup(worktree: str) -> str:
+    """WORKFLOW_SETUP from the task's project (…/projects/<KEY>/.worktrees/<REF>): projects
+    on one VM can need different setups (npm ci for web, pip for an API)."""
+    env = Path(worktree).resolve().parent.parent / "workflow.env"
+    try:
+        for line in env.read_text().splitlines():
+            if line.startswith(("export WORKFLOW_SETUP=", "WORKFLOW_SETUP=")):
+                value = shlex.split(line.split("=", 1)[1])
+                return value[0] if value else ""
+    except (OSError, ValueError):
+        pass
+    return ""
+
+
+def sandbox_access(repo: str, stage: str) -> tuple[list[str], dict[str, str]]:
+    flags = ["--allowed-domain", "*", "--request-header-from-env", "github.com:Authorization=WORKER_GH_AUTH"]
+    headers = {"WORKER_GH_AUTH": gh_auth_header()}
+    if stage == "build" and repo.casefold() == CFG.get("WORKER_SENDGRID_REPO", "").casefold():
+        key = os.environ.get("SENDGRID_API_KEY")
+        if key:
+            # The sandbox proxy replaces this SDK placeholder on SendGrid requests.
+            flags += ["--env", "SENDGRID_API_KEY=SG.worker.proxy", "--request-header-from-env",
+                      "api.sendgrid.com:Authorization=WORKER_SENDGRID_AUTH"]
+            headers["WORKER_SENDGRID_AUTH"] = f"Bearer {key}"
+        else:
+            log("SendGrid is configured for this build but SENDGRID_API_KEY is missing on the VM")
+    return flags, headers
+
+
+def github_repo(worktree: str) -> str:
+    remote = git(worktree, "remote", "get-url", "origin")
+    match = re.fullmatch(r"(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)"
+                         r"([\w.-]+/[\w.-]+?)(?:\.git)?", remote, re.IGNORECASE)
+    if not match:
+        raise RuntimeError("origin is not a GitHub repository")
+    return match.group(1)
+
+
 def create(name: str, task: str, stage: str, run_id: str, worktree: str) -> None:
     head = git(worktree, "rev-parse", "HEAD")
     branch = git(worktree, "branch", "--show-current") or f"enso/{task}"
-    remote = git(worktree, "remote", "get-url", "origin")
-    match = re.search(r"github\.com[:/](.+?)(?:\.git)?$", remote)
-    if not match:
-        raise RuntimeError(f"origin is not a GitHub repository: {remote}")
-    repo_url = f"https://github.com/{match.group(1)}.git"
+    repo = github_repo(worktree)
+    repo_url = f"https://github.com/{repo}.git"
+    access, headers = sandbox_access(repo, stage)
     log(f"creating {name} ({CFG['WORKER_VCPUS']} vCPUs)")
     vercel("create", "--name", name, "--timeout", CFG["WORKER_TIMEOUT"], "--vcpus", CFG["WORKER_VCPUS"],
            "--tag", f"task={task}", "--tag", f"stage={stage}", "--tag", f"run={run_id}",
-           "--allowed-domain", "*", "--request-header-from-env", "github.com:Authorization=WORKER_GH_AUTH",
-           env={"WORKER_GH_AUTH": gh_auth_header()})
+           *access, env=headers)
     with tempfile.TemporaryDirectory() as tmp:
         t = Path(tmp)
         (t / "bin").mkdir()
@@ -264,7 +300,7 @@ def create(name: str, task: str, stage: str, run_id: str, worktree: str) -> None
         (t / "claude-token").write_text(CFG.get("CLAUDE_WORKER_TOKEN", ""))
         (t / "repo.env").write_text("".join(f"{k}={shlex.quote(v)}\n" for k, v in {
             "REPO_URL": repo_url, "BRANCH": branch, "START": head, "TASK_DIR": worktree,
-            "SETUP": CFG["WORKER_SETUP"],
+            "SETUP": project_setup(worktree) or CFG["WORKER_SETUP"],
             "GIT_NAME": git(worktree, "config", "user.name", check=False) or "enso worker",
             "GIT_EMAIL": git(worktree, "config", "user.email", check=False) or "enso-worker@users.noreply.github.com",
         }.items()))
@@ -491,21 +527,54 @@ def cmd_run(claude_args: list[str]) -> int:
         return code
 
 
-def cmd_check(command: list[str]) -> int:
-    task, candidate = os.environ.get("ENSO_TASK"), os.environ.get("ENSO_CANDIDATE", "")
-    live = [s for s in sandboxes(f"w-{slug(task or '')}-") if s["status"] == "running"]
-    if not live:
-        log(f"no running sandbox for {task}; the check cannot run remotely")
-        return 3
-    name = live[0]["name"]
-    head = output(sh(name, f"git -C {REPO} rev-parse HEAD")).strip()
-    if candidate and head != candidate:
-        log(f"{name} is at {head[:8]}, not the candidate {candidate[:8]}")
-        return 4
-    proc = sh(name, f"cd {REPO} && {' '.join(shlex.quote(c) for c in command)}", check=False, timeout="20m")
+def run_check(name: str, candidate: str, command: list[str]) -> int:
+    guard = f'test "$(git rev-parse HEAD)" = {shlex.quote(candidate)} && ' if candidate else ""
+    proc = sh(name, f"cd {REPO} && {guard}{shlex.join(command)}", check=False, timeout="20m")
     sys.stdout.write(output(proc) + "\n")
     sys.stderr.write(proc.stderr[-4000:])
     return proc.returncode
+
+
+def cmd_check(command: list[str]) -> int:
+    task = os.environ.get("ENSO_TASK", "")
+    candidate = os.environ.get("ENSO_CANDIDATE", "")
+    if not task or not command:
+        raise RuntimeError("check needs ENSO_TASK and a command")
+    for box in sandboxes(f"w-{slug(task)}-build-"):
+        if box["status"] != "running":
+            continue
+        head = sh(box["name"], f"git -C {REPO} rev-parse HEAD", check=False)
+        if head.returncode == 0 and (not candidate or output(head).strip() == candidate):
+            return run_check(box["name"], candidate, command)
+
+    # A human approval can arrive hours after the build sandbox expired.
+    # Export the submitted commit, including unpublished history, without
+    # touching the active worktree or starting another agent turn.
+    worktree = os.environ.get("ENSO_TASK_DIR")
+    if not worktree or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", candidate):
+        raise RuntimeError("no matching sandbox; an exact candidate and task worktree are required")
+    name = f"check-{slug(task)}-{uuid.uuid4().hex[:10]}"
+    with tempfile.TemporaryDirectory() as tmp:
+        bare = str(Path(tmp) / "candidate.git")
+        bundle = str(Path(tmp) / "candidate.bundle")
+        git(tmp, "init", "-q", "--bare", bare)
+        git(bare, "fetch", "--no-tags", worktree, f"{candidate}:refs/heads/candidate")
+        git(bare, "bundle", "create", bundle, "refs/heads/candidate")
+        log(f"checking {task} at {candidate[:12]} in a fresh sandbox")
+        repo = github_repo(worktree)
+        access, headers = sandbox_access(repo, "build")
+        vercel("create", "--name", name, "--timeout", "20m", "--vcpus", CFG["WORKER_VCPUS"], *access, env=headers)
+        try:
+            vercel("copy", bundle, f"{name}:/tmp/candidate.bundle")
+            setup = project_setup(worktree) or CFG["WORKER_SETUP"]
+            sh(name, f"sudo mkdir -p {REPO} && sudo chown $(id -u):$(id -g) {REPO} && "
+                     f"git clone --quiet -b candidate /tmp/candidate.bundle {REPO} && "
+                     f"cd {REPO} && git remote set-url origin https://github.com/{repo}.git && "
+                     f"test \"$(git rev-parse HEAD)\" = {candidate} && "
+                     f"bash -lc {shlex.quote(setup or 'true')}")
+            return run_check(name, candidate, command)
+        finally:
+            vercel("stop", name, check=False)
 
 
 def cmd_sweep() -> int:
