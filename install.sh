@@ -513,12 +513,16 @@ fi
 PROJECT_LIST=""   # markdown lines for AGENTS.md
 for repo in $PROJECT_REPOS; do
   dir="$HOME/apps/${repo##*/}"
+  clone_branch=()
+  if [ "$repo" = "${WORKFLOW_REPO:-}" ] && [ -n "${WORKFLOW_BASE:-}" ]; then
+    clone_branch=(--branch "$WORKFLOW_BASE")
+  fi
   if [ -d "$dir/.git" ]; then
     info "project checkout $dir exists"
     if [ "$GIT_HOST" = github.com ] && git -C "$dir" remote get-url origin 2>/dev/null | grep -q '^https://github.int.exe.xyz/'; then
       git -C "$dir" remote set-url origin "https://github.com/${repo}.git"; info "  origin → https://github.com/${repo}.git"
     fi
-  elif git clone -q "https://${GIT_HOST}/${repo}.git" "$dir" 2>/dev/null; then
+  elif git clone -q "${clone_branch[@]}" "https://${GIT_HOST}/${repo}.git" "$dir" 2>/dev/null; then
     info "cloned $repo → $dir (via $GIT_HOST)"
   elif [ "$GIT_HOST" = github.com ]; then
     warn "could not clone $repo from github.com; check that $GH_LOGIN can read it, and re-run"; continue

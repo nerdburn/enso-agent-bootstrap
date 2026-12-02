@@ -35,9 +35,12 @@ export WORKFLOW_REPO_DIR="${WORKFLOW_REPO_DIR:-$HOME/apps/$repo_name}"
 if [ ! -d "$WORKFLOW_REPO_DIR/.git" ]; then
   info "cloning $WORKFLOW_REPO → $WORKFLOW_REPO_DIR"
   mkdir -p "$(dirname "$WORKFLOW_REPO_DIR")"
-  git clone -q "https://github.com/$WORKFLOW_REPO.git" "$WORKFLOW_REPO_DIR"
+  clone_branch=()
+  if [ -n "${WORKFLOW_BASE:-}" ]; then clone_branch=(--branch "$WORKFLOW_BASE"); fi
+  git clone -q "${clone_branch[@]}" "https://github.com/$WORKFLOW_REPO.git" "$WORKFLOW_REPO_DIR"
 fi
-export WORKFLOW_BASE="${WORKFLOW_BASE:-$(git -C "$WORKFLOW_REPO_DIR" symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null | sed 's@^origin/@@' || echo main)}"
+WORKFLOW_DEFAULT_BRANCH="$(git -C "$WORKFLOW_REPO_DIR" symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null | sed 's@^origin/@@' || true)"
+export WORKFLOW_DEFAULT_BRANCH WORKFLOW_BASE="${WORKFLOW_BASE:-${WORKFLOW_DEFAULT_BRANCH:-main}}"
 # enso cuts task worktrees from the LOCAL base branch, so it must exist and track origin
 # (lore-bridge.sh dispatch keeps it current). Nothing commits to it locally.
 if [ "$(git -C "$WORKFLOW_REPO_DIR" branch --show-current)" = "$WORKFLOW_BASE" ]; then

@@ -68,6 +68,31 @@ def write(path: Path, text: str, mode: int = 0o600) -> bool:
     return changed
 
 
+def write_branch_policy(path: Path, repo: str, base: str, default: str) -> bool:
+    # Home instructions apply in both the project channels and operator DMs.
+    start = f"<!-- enso-agent-bootstrap:branch-policy:{repo} -->"
+    end = f"<!-- /enso-agent-bootstrap:branch-policy:{repo} -->"
+    policy = (
+        f"## Branch workflow for `{repo}`\n\n"
+        f"Start ticket and chat work on a feature branch from `origin/{base}`. "
+        f"Push the feature branch and open its PR with `--base {base}`. "
+        f"Verify the PR still targets `{base}` before merging.\n"
+    )
+    if default and default != base:
+        policy += (
+            f"Changes reach `{default}` only through a separate release PR from `{base}` "
+            f"to `{default}`. Ticket signoff covers the merge into `{base}`. "
+            "Promote a release only on an explicit release request.\n"
+        )
+    block = f"{start}\n{policy}{end}"
+    current = path.read_text()
+    pattern = re.compile(re.escape(start) + ".*?" + re.escape(end), re.S)
+    updated = pattern.sub(lambda _: block, current) if start in current else current.rstrip() + "\n\n" + block + "\n"
+    if current == updated:
+        return False
+    return write(path, updated, path.stat().st_mode & 0o777)
+
+
 def agent_block(spec: str) -> str:
     provider, model, effort = (spec.split("/") + ["", "", ""])[:3]
     if not (provider and model and effort):
@@ -236,6 +261,10 @@ def main() -> None:
     updated = pattern.sub(lambda _: block, current) if pattern.search(current) else current.rstrip() + "\n\n" + block
     if write(agents, updated, 0o644):
         changed.append(agents)
+
+    home_instructions = home / "AGENTS.md"
+    if write_branch_policy(home_instructions, env("WORKFLOW_REPO"), base, os.environ.get("WORKFLOW_DEFAULT_BRANCH", "")):
+        changed.append(home_instructions)
 
     for path in changed:
         print(f"    wrote {path}")

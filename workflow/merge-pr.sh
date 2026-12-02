@@ -18,6 +18,12 @@ candidate="$(git rev-parse HEAD)"
   || result block "The worktree is at ${candidate:0:8} but ${approved:0:8} was published; publish again before merging."
 
 view() { gh pr view "$pr" -R "$WORKFLOW_REPO" --json "$1" --jq "$2"; }
+check_base() {
+  local base
+  base="$(view baseRefName .baseRefName)"
+  [ "$base" = "$WORKFLOW_BASE" ] || result block "$pr targets $base. Task merges must go into $WORKFLOW_BASE; check the base and review the resulting diff."
+}
+check_base
 [ "$(view state .state)" = OPEN ] || result block "$pr is not open ($(view state .state))."
 # Work that must never merge (a preview or workshop branch): the PM brief says "Do not
 # merge". The approval stands; a person decides what happens to the pull request.
@@ -61,6 +67,7 @@ case "$(view mergeable .mergeable)" in
 esac
 
 gh pr ready "$pr" -R "$WORKFLOW_REPO" >/dev/null 2>&1 || true
+check_base
 gh pr merge "$pr" -R "$WORKFLOW_REPO" --merge --match-head-commit "$approved" >&2 \
   || result block "GitHub refused to merge $pr at ${approved:0:8}; a person should look."
 merged="$(view mergeCommit .mergeCommit.oid)"
