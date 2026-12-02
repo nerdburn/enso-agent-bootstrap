@@ -26,12 +26,21 @@ print(next((r["value"] for r in refs if r.get("kind") == "lore"), ""))' < "$task
 agent_slug="$(printf '%s' "$WORKFLOW_AGENT" | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9' '-' | sed 's/^-*//; s/-*$//')"
 branch="${agent_slug:-agent}/$(printf '%s' "${key:-$ENSO_TASK}" | tr '[:upper:]' '[:lower:]')"
 
+# A push also updates any open PR from this branch. Check its target first.
+open_prs="$(gh pr list -R "$WORKFLOW_REPO" --head "$branch" --state open --limit 100 \
+  --json url,baseRefName,isCrossRepository --jq '.[] | select(.isCrossRepository == false) | [.baseRefName, .url] | @tsv')"
+pr=""
+while IFS=$'\t' read -r base url; do
+  [ -n "$url" ] || continue
+  [ "$base" = "$WORKFLOW_BASE" ] || result block "$url targets $base. Task PRs must target $WORKFLOW_BASE; check the base before publishing."
+  pr="$url"
+done <<< "$open_prs"
+
 # --force-with-lease: a revised candidate replaces our own earlier push, but never a commit
 # someone else pushed to the branch since.
 git push --force-with-lease -u origin "HEAD:refs/heads/$branch" >&2 \
   || result block "Could not push $branch (someone else may have pushed to it); a person should look."
 
-pr="$(gh pr list -R "$WORKFLOW_REPO" --head "$branch" --state open --json url --jq '.[0].url // empty')"
 if [ -z "$pr" ]; then
   # The brief's "## For the PR" section (follow-ups for other people), if PM wrote one.
   notes="$(stage_output "$ENSO_TASK" pm | python3 -c 'import re, sys
