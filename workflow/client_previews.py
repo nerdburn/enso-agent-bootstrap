@@ -7,7 +7,6 @@ import time
 from urllib.parse import urlencode, urlsplit
 
 TEAM = "marble-collective"
-REPO = "Marble-Collective/marble-web"
 PROJECTS = {
     "marble-web": ("prj_pGL6xPyvVRm7vPRKW8vEpdBXCMXI", "/member"),
     "marble-admin": ("prj_bnRZoRG7qjGbzEADkdqtN0AmTqZE", "/"),
@@ -33,11 +32,15 @@ def active_share(data):
     return None
 
 
-def client_links(pr, urls):
+def client_links(pr, urls=None):
     if not re.fullmatch(r"https://github\.com/Marble-Collective/marble-web/pull/[0-9]+", pr, re.I):
         return []
     head = json.loads(subprocess.check_output(
-        ["gh", "pr", "view", pr, "--json", "headRefName,headRefOid"], text=True, timeout=20))
+        ["gh", "pr", "view", pr, "--json", "headRefName,headRefOid" + (",comments" if urls is None else "")],
+        text=True, timeout=20))
+    if urls is None:
+        urls = sorted({url for comment in head["comments"] if comment["author"]["login"] in ("vercel", "vercel[bot]")
+                       for url in re.findall(r"https://[a-z0-9-]+\.vercel\.app", comment["body"])})
     links = []
     for url in urls:
         host = urlsplit(url).hostname or ""
@@ -67,3 +70,8 @@ def client_links(pr, urls):
         except (RuntimeError, ValueError, KeyError, OSError, subprocess.SubprocessError):
             print("Could not prepare client preview for " + host, file=sys.stderr)
     return links
+
+
+if __name__ == "__main__":
+    for link in client_links(sys.argv[1]):
+        print(link)
