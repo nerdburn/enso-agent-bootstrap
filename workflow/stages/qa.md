@@ -9,6 +9,12 @@ host's first part, e.g. `marble-web`), send its contents as the `x-vercel-protec
 header, with `x-vercel-set-bypass-cookie: true`; in Playwright, as `extraHTTPHeaders` on the
 browser context. Never print, log or paste the secret.
 
+For Marble member previews, test the member sign-in form in a fresh browser with a
+designated QA member. Confirm the deployed frontend calls the intended preview or
+staging API and that its runtime database is shared staging or an approved staging
+copy. Record the API host and result without credentials. The signoff hook creates
+the client-facing branch share link.
+
 1. From the PM brief's acceptance criteria and the review's **Try it** steps, exercise the
    user journey on the preview with Playwright (headless Chromium). Use test accounts
    from the repository docs or your notes; never a real member's account, and never

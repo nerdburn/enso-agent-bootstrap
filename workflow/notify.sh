@@ -76,7 +76,7 @@ case "$ENSO_TO_STAGE:${ENSO_BLOCK_KIND:-}:${ENSO_FROM_STAGE:-}" in
     [ -n "$pr" ] && previews="$(gh pr view "$pr" -R "$WORKFLOW_REPO" --json comments \
       --jq '.comments[] | select(.author.login | test("vercel"; "i")) | .body' 2>/dev/null \
       | grep -oE 'https://[a-z0-9-]+\.vercel\.app' | sort -u | grep -vE '^https://[a-z0-9-]*api-git-' | head -4 || true)"
-    receipt="$(stage_output "$ref" review | python3 -c 'import re, sys
+    receipt="$(stage_output "$ref" review | ENSO_HOOK_DIR="$here" python3 -c 'import re, sys
 text, mentions, title, pr, previews = sys.stdin.read(), *sys.argv[1:]
 def field(name):
     m = re.search(r"\*\*" + name + r":?\*\*:?[ \t]*(.*?)(?=\n\s*\*\*[A-Z][^*\n]*:?\*\*|\Z)", text, re.S)
@@ -88,6 +88,16 @@ out = f"{mentions}I finished *{title}*" + (f": {changed[:1].lower() + changed[1:
 if asks:
     out += "\n\nBefore I ship it, can you confirm:\n" + "\n".join("• " + a for a in asks)
 links = [u for u in previews.split() if u]
+import os
+if links and os.environ.get("WORKFLOW_REPO", "").lower() == "marble-collective/marble-web":
+    import subprocess
+    sys.path.insert(0, os.environ["ENSO_HOOK_DIR"])
+    from client_previews import client_links
+    try:
+        links = client_links(pr, links)
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+        print("Could not resolve the Marble PR for client preview sharing", file=sys.stderr)
+        links = []
 def label(u):  # marble-web-git-athena-mc-1-team.vercel.app -> web
     return u.split("//", 1)[1].split("-git-", 1)[0].split("-")[-1]
 if len(links) == 1:
