@@ -262,6 +262,8 @@ def project_setup(worktree: str) -> str:
 def sandbox_access(repo: str, stage: str) -> tuple[list[str], dict[str, str]]:
     flags = ["--allowed-domain", "*", "--request-header-from-env", "github.com:Authorization=WORKER_GH_AUTH"]
     headers = {"WORKER_GH_AUTH": gh_auth_header()}
+    if stage == "build":
+        flags.append("--non-persistent")
     if stage == "build" and repo.casefold() == CFG.get("WORKER_SENDGRID_REPO", "").casefold():
         key = os.environ.get("SENDGRID_API_KEY")
         if key:
