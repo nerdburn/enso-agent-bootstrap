@@ -12,7 +12,11 @@ your specification; the request is background.
    key, an account, infrastructure), start the message with `Operator:` and keep it to one
    or two sentences naming exactly what you need; it goes to the operator, never the client.
 3. Otherwise update docs and tests first, then the code. Commit everything and leave no
-   untracked files. Never push, never open a pull request: later stages do that.
+   untracked files. Publish owns the primary repository's branch and pull request.
+   If the brief requires a companion PR in another repository, Build owns its draft.
+   Check for an existing PR, branch from the companion's integration base (use develop
+   where it feeds main), run its checks, and push the task branch. Use `gh` to open or
+   reuse the draft and attach it with `enso task ref REF url URL`. Leave it open for review.
 4. The change must show on the pull request's preview with no one touching hosting
    settings. If it must stay out of production, gate it on the environment (on Vercel,
    `VERCEL_ENV !== 'production'`), never on a new flag someone would have to set.

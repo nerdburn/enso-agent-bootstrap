@@ -238,3 +238,8 @@ restart. It is a guard, not a sandbox: a script that writes files itself is not 
 Fresh build sandboxes and replacement check sandboxes install the VM's Vercel CLI version. The manager reads build profiles from `~/.config/enso-agent/build-access/<workspace>/<project-key>/*.json`. Each owner-only file contains the expected GitHub `repo` and an `env` object with string values. Install profiles in this VM directory with mode 600. Use the client application's project and developer credentials for CLI access. The worker manager's Vercel identity controls the shared sandbox pool.
 
 The worker loads `default.json` for setup, agent turns and checks. A monorepo can have additional profiles such as `api.json`. Run a command with that profile using `( . /vercel/run/access/api.env && your-command )`. Profile changes apply to newly created sandboxes. Project maintainers should update the VM profile when its credentials rotate.
+
+Every remote stage and replacement check starts with GitHub CLI signed in as `inputagents`.
+The Vercel firewall authenticates requests to `github.com` and `api.github.com` with the
+manager's shared GitHub permissions. Only a placeholder is stored in the sandbox. Workers
+verify their API identity and read the repository through GraphQL before starting a turn.

@@ -13,7 +13,7 @@ a later run of the same task adopts a sandbox that is still running instead of
 starting a second one, streams its output, and collects its result.
 
 Inside the sandbox the repository is cloned from GitHub (the network policy
-adds this VM's GitHub token to requests for github.com; the token never enters
+authenticates Git and GitHub CLI at github.com and api.github.com; the token never enters
 the sandbox), the task branch arrives as a git bundle, and `enso` is a stub
 that records task moves. When the turn ends the worker fetches the new commits
 into the task worktree and replays the recorded moves here, inside the run.
@@ -139,11 +139,18 @@ def git(cwd: str, *args: str, check: bool = True) -> str:
     return proc.stdout.strip()
 
 
-def gh_auth_header() -> str:
-    token = os.environ.get("GH_TOKEN") or subprocess.run(["gh", "auth", "token"], capture_output=True, text=True).stdout.strip()
+def github_headers() -> dict[str, str]:
+    token = os.environ.get("GH_TOKEN") or subprocess.run(
+        ["gh", "auth", "token", "--hostname", "github.com"], capture_output=True, text=True
+    ).stdout.strip()
     if not token:
-        raise RuntimeError("no GitHub token (GH_TOKEN or gh auth) for the sandbox's network policy")
-    return "Basic " + base64.b64encode(f"x-access-token:{token}".encode()).decode()
+        raise RuntimeError("the worker manager needs its inputagents GitHub login")
+    identity = subprocess.run(["gh", "api", "--hostname", "github.com", "user", "--jq", ".login"],
+                              env={**os.environ, "GH_TOKEN": token}, capture_output=True, text=True)
+    if identity.returncode or identity.stdout.strip() != "inputagents":
+        raise RuntimeError("could not verify the worker manager's inputagents GitHub login")
+    basic = base64.b64encode(f"x-access-token:{token}".encode()).decode()
+    return {"WORKER_GH_AUTH": "Basic " + basic, "WORKER_GH_API_AUTH": "Bearer " + token}
 
 
 class Slot:
@@ -259,18 +266,22 @@ def project_setup(worktree: str) -> str:
     return ""
 
 
-def sandbox_access(repo: str, stage: str) -> tuple[list[str], dict[str, str]]:
-    flags = ["--allowed-domain", "*", "--request-header-from-env", "github.com:Authorization=WORKER_GH_AUTH"]
-    headers = {"WORKER_GH_AUTH": gh_auth_header()}
-    if stage == "build":
+def sandbox_access(repo: str, stage: str, *, existing: bool = False) -> tuple[list[str], dict[str, str]]:
+    flags = ["--allowed-domain", "*", "--request-header-from-env", "github.com:Authorization=WORKER_GH_AUTH",
+             "--request-header-from-env", "api.github.com:Authorization=WORKER_GH_API_AUTH"]
+    headers = github_headers()
+    if stage == "build" and not existing:
         flags.append("--non-persistent")
     if stage == "build" and repo.casefold() == CFG.get("WORKER_SENDGRID_REPO", "").casefold():
         key = os.environ.get("SENDGRID_API_KEY")
         if key:
             # The sandbox proxy replaces this SDK placeholder on SendGrid requests.
-            flags += ["--env", "SENDGRID_API_KEY=SG.worker.proxy", "--request-header-from-env",
-                      "api.sendgrid.com:Authorization=WORKER_SENDGRID_AUTH"]
+            if not existing:
+                flags += ["--env", "SENDGRID_API_KEY=SG.worker.proxy"]
+            flags += ["--request-header-from-env", "api.sendgrid.com:Authorization=WORKER_SENDGRID_AUTH"]
             headers["WORKER_SENDGRID_AUTH"] = f"Bearer {key}"
+        elif existing:
+            raise RuntimeError("SendGrid is missing on the manager; the running sandbox keeps its existing policy")
         else:
             log("SendGrid is configured for this build but SENDGRID_API_KEY is missing on the VM")
     return flags, headers
@@ -283,6 +294,37 @@ def github_repo(worktree: str) -> str:
     if not match:
         raise RuntimeError("origin is not a GitHub repository")
     return match.group(1)
+
+
+def provision_github(name: str, repo: str) -> None:
+    if sh(name, "command -v gh >/dev/null", check=False).returncode:
+        binary = shutil.which("gh")
+        if not binary:
+            raise RuntimeError("GitHub CLI is missing on the worker manager")
+        vercel("copy", binary, f"{name}:/tmp/enso-gh")
+        sh(name, "sudo install -m 755 /tmp/enso-gh /usr/local/bin/gh && rm /tmp/enso-gh")
+    # Persist only the placeholder through gh's own config; existing shells also see the login.
+    # The firewall supplies the real header, including during gh auth login's validation.
+    sh(name, 'for i in 1 2 3 4 5; do '
+             'printf "%s\\n" enso-worker-proxy | env -u GH_TOKEN -u GITHUB_TOKEN GH_PROMPT_DISABLED=1 '
+             'gh auth login --hostname github.com --git-protocol https --with-token --insecure-storage '
+             '>/dev/null 2>&1 && break; sleep 2; done; '
+             'test "$(gh api --hostname github.com user --jq .login)" = inputagents && '
+             f'gh repo view github.com/{repo} --json nameWithOwner >/dev/null')
+
+
+def upgrade_github(name: str, worktree: str, stage: str) -> None:
+    # Sandboxes created before this policy can be adopted by another turn or its checks.
+    if sh(name, 'test "$(gh api --hostname github.com user --jq .login 2>/dev/null)" = inputagents',
+          check=False).returncode == 0:
+        return
+    repo = github_repo(worktree)
+    remote = output(sh(name, f"git -C {REPO} remote get-url origin", check=False)).strip()
+    if remote.casefold().removesuffix(".git") != f"https://github.com/{repo}".casefold():
+        raise RuntimeError("cannot verify the repository of the existing worker sandbox")
+    flags, headers = sandbox_access(repo, stage, existing=True)
+    vercel("config", "network-policy", name, *flags, env=headers)
+    provision_github(name, repo)
 
 
 def ensure_vercel_cli(name: str) -> None:
@@ -352,12 +394,13 @@ def create(name: str, task: str, stage: str, run_id: str, worktree: str) -> None
     vercel("create", "--name", name, "--timeout", CFG["WORKER_TIMEOUT"], "--vcpus", CFG["WORKER_VCPUS"],
            "--tag", f"task={task}", "--tag", f"stage={stage}", "--tag", f"run={run_id}",
            *access, env=headers)
-    if stage == "build":
-        try:
+    try:
+        provision_github(name, repo)
+        if stage == "build":
             provision_build(name, worktree, repo)
-        except Exception:
-            vercel("stop", name, check=False)
-            raise
+    except Exception:
+        vercel("stop", name, check=False)
+        raise
     with tempfile.TemporaryDirectory() as tmp:
         t = Path(tmp)
         (t / "bin").mkdir()
@@ -566,6 +609,7 @@ def cmd_run(claude_args: list[str]) -> int:
             start_turn(target, turn, claude_args, snapshots)
         else:
             target = adopted["name"]
+            upgrade_github(target, worktree, stage)
             done = turns(target)
             last = done[-1] if done else 0
             if last and not turn_done(target, last):
@@ -611,6 +655,8 @@ def cmd_check(command: list[str]) -> int:
             continue
         head = sh(box["name"], f"git -C {REPO} rev-parse HEAD", check=False)
         if head.returncode == 0 and (not candidate or output(head).strip() == candidate):
+            if os.environ.get("ENSO_TASK_DIR"):
+                upgrade_github(box["name"], os.environ["ENSO_TASK_DIR"], "build")
             return run_check(box["name"], candidate, command)
 
     # A human approval can arrive hours after the build sandbox expired.
@@ -631,6 +677,7 @@ def cmd_check(command: list[str]) -> int:
         access, headers = sandbox_access(repo, "build")
         vercel("create", "--name", name, "--timeout", "20m", "--vcpus", CFG["WORKER_VCPUS"], *access, env=headers)
         try:
+            provision_github(name, repo)
             provision_build(name, worktree, repo)
             vercel("copy", bundle, f"{name}:/tmp/candidate.bundle")
             setup = project_setup(worktree) or CFG["WORKER_SETUP"]
