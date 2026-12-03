@@ -13,6 +13,7 @@
 #   enso workflow enable <KEY>            (required before any task can be created)
 #   enso job enable <ws>:<prefix>-<stage> (each stage that should run by itself)
 #   enso job enable <ws>:<prefix>-lore-dispatch
+#   enso job enable <ws>:<prefix>-lore-maintenance
 set -Eeuo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CONF="${1:?usage: lib/workflow.sh <conf>}"

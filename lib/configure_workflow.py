@@ -22,7 +22,7 @@ from string import Template
 
 ROOT = Path(__file__).resolve().parent.parent
 SOURCE = ROOT / "workflow"
-SCRIPTS = ("common.sh", "stage_output.py", "lore-bridge.sh", "notify.sh", "publish-pr.sh", "merge-pr.sh", "slack-upload.py", "refresh-branch.sh", "rules-review.sh")
+SCRIPTS = ("queue_health.py", "common.sh", "stage_output.py", "lore-bridge.sh", "notify.sh", "publish-pr.sh", "merge-pr.sh", "slack-upload.py", "refresh-branch.sh", "rules-review.sh")
 # stage -> (timeout seconds, kind)
 STAGES = {
     "pm": (1800, "agent"),
@@ -220,6 +220,17 @@ def main() -> None:
     )
     if write(dispatch, text):
         changed.append(dispatch)
+
+    maintenance = jobs_dir / f"{prefix}-lore-maintenance" / "JOB.md"
+    text = (
+        f"---\nname: {q(f'{name}: workflow repairs')}\nschedule: {q(env('WORKFLOW_DISPATCH_SCHEDULE', '*/5 * * * *'))}\n"
+        f"enabled: {'true' if enabled(dispatch) else 'false'}\n"
+        f"command: {q(f'bash {project_dir}/lore-bridge.sh maintain')}\ntimeout: 1800\n"
+        f"concurrency:\n  group: {prefix}-maintenance\n  on_busy: skip\n---\n\n"
+        "Repair blocked tasks and clean up finished sandboxes.\n"
+    )
+    if write(maintenance, text):
+        changed.append(maintenance)
 
     agents = ws_dir / "AGENTS.md"
     section = Template((ROOT / "templates" / "AGENTS.workflow.md").read_text()).substitute(

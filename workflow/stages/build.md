@@ -16,8 +16,8 @@ your specification; the request is background.
 4. The change must show on the pull request's preview with no one touching hosting
    settings. If it must stay out of production, gate it on the environment (on Vercel,
    `VERCEL_ENV !== 'production'`), never on a new flag someone would have to set.
-5. Never weaken a test to make it pass. Edit existing tests or check configuration only
-   when the change requires it; a person approves those edits before the task merges.
+5. Write and maintain the tests the change needs. Update existing assertions when the
+   expected behavior changes and cover regressions. Run the relevant tests before handoff.
 6. Stop any dev server, watcher, or browser you started before you hand off.
 
 After you hand off, Enso runs the required checks. If one fails you get its output: fix the

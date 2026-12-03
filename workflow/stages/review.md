@@ -18,8 +18,6 @@ sent the task back, say what they asked for and that it is done ("Legacy books n
 missing covers you asked for."), not the last small fix.
 **Try it:** up to three steps and what they should see, or one line saying nothing visible
 changed.
-**Edited tests:** only if existing tests or check files changed: which, and whether each
-edit is sound.
 **To decide:** only if Build's handoff or your review left choices the client should
 confirm at signoff: one short yes/no question each, saying how it works today ("Members'
 own changes aren't logged. OK?").

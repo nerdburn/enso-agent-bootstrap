@@ -43,6 +43,12 @@ send() {  # send TARGET (empty: the operator) < text
 # Out of verification attempts: dispatch resets it when no check failed, else tells the operator.
 [ "$ENSO_TO_STAGE" = blocked ] && [[ "$message" == "Verification budget exhausted"* ]] && exit 0
 
+# Technical failures stay on the task and in the job log. Decision and signoff hooks
+# below still deliver questions to the people who can answer them.
+if [ "$ENSO_TO_STAGE" = blocked ] && [ "${ENSO_BLOCK_KIND:-}" = failure ]; then
+  exit 0
+fi
+
 # Operator notices are one short line: the ticket key and what is needed.
 key="$(ticket "$title")"
 # A question only the operator can answer (access, credentials): never to the client.

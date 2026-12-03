@@ -685,6 +685,12 @@ log "systemd service"
 sudo loginctl enable-linger "$USER" >/dev/null 2>&1 || true
 "$ENSO_BIN" service install >/dev/null || die "enso service install failed"
 DROPIN_DIR="$HOME/.config/systemd/user/enso.service.d"
+# A managed Enso update switches runtime/current. Reapply the fleet policy on startup.
+mkdir -p "$DROPIN_DIR" "$HOME/.local/lib/enso-agent"
+test_policy="$HOME/.local/lib/enso-agent/agent-test-policy.py"
+install -m 700 "$HERE/lib/agent-test-policy.py" "$test_policy"
+python3 "$test_policy" "$ENSO_HOME"
+printf '[Service]\nExecStartPre=-/usr/bin/python3 "%s" "%s"\n' "$test_policy" "$ENSO_HOME" > "$DROPIN_DIR/25-test-policy.conf"
 rm -f "$DROPIN_DIR/bootstrap.conf"
 ENV_FILES=()
 grep -q '=' <(grep -v '^#' "$AGENT_ENV") && ENV_FILES+=("$AGENT_ENV")

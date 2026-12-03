@@ -112,6 +112,6 @@ if [ "$verdict" = approve ]; then
   fi
   echo "$key" > "$mark"; echo "$ref: test edits approved ($reason)" >&2
 else
-  operator "*$(ticket "$title")* needs you: edited tests to approve. $(gist "$reason" 300) If fine: \`enso workflow approve-rules $ref --message ok\`" || exit 0
+  operator "*$(ticket "$title")* needs you: protected check configuration to review. $(gist "$reason" 300) If fine: \`enso workflow approve-rules $ref --message ok\`" || exit 0
   echo "$key" > "$mark"; echo "$ref: test edits escalated ($reason)" >&2
 fi
