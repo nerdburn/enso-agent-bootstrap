@@ -14,9 +14,8 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$here/common.sh"   # workflow.env plus sync_base, ticket, gist, operator
 cmd="${1:?usage: lore-bridge.sh dispatch|transition}"
 
-if [ "$cmd" = dispatch ]; then
-  # New tasks start from the local base branch: keep it at origin's.
-  sync_base || true
+if [ "$cmd" = maintain ]; then
+  python3 "$here/queue_health.py" repair >&2 || echo "technical repair deferred" >&2
   # Blocks nobody decided, put back automatically:
   #  - a restart of enso cancels in-flight stage runs ("… cancelled (enso stopped)");
   #  - a remote worker's run died on an infrastructure error ("ended (error): enso-worker:
@@ -64,7 +63,7 @@ else:
       mark="$here/state/$ref.stuck"; stamp="$(printf '%s' "$why" | cksum | cut -d' ' -f1)-$(date +%Y%m%d)"
       if [ "$(cat "$mark" 2>/dev/null)" != "$stamp" ]; then
         title="$("$ENSO_BIN" task show "$ref" --workspace "$ENSO_WORKSPACE" --json | python3 -c 'import json, sys; print(json.load(sys.stdin).get("title", ""))')"
-        operator "*$(ticket "$title")* is stuck: ${why#stuck|}, 3 times in 6 hours. Look at it, then \`enso task resume $ref\`." && echo "$stamp" > "$mark"
+        echo "*$(ticket "$title")* is stuck: ${why#stuck|}, 3 times in 6 hours. Look at it, then \`enso task resume $ref\`." >&2 && echo "$stamp" > "$mark"
       fi
       why=""
     fi
@@ -78,7 +77,7 @@ else:
         mark="$here/state/$ref.budget"; stamp="$(date +%Y%m%d)-$(grep -c . <<<"$shown")"
         if [ "$(cat "$mark" 2>/dev/null)" != "$stamp" ]; then
           title="$("$ENSO_BIN" task show "$ref" --workspace "$ENSO_WORKSPACE" --json | python3 -c 'import json, sys; print(json.load(sys.stdin).get("title", ""))')"
-          operator "*$(ticket "$title")* is stuck: its checks keep failing and it is out of attempts. \`enso workflow show $ref\`" && echo "$stamp" > "$mark"
+          echo "*$(ticket "$title")* is stuck: its checks keep failing and it is out of attempts. \`enso workflow show $ref\`" >&2 && echo "$stamp" > "$mark"
         fi
       elif env -u ENSO_RUN_ID "$ENSO_BIN" workflow retry "$ref" --workspace "$ENSO_WORKSPACE" \
           --message "Attempts went to worker errors or approval gates, not failed checks." >/dev/null 2>&1; then
@@ -107,18 +106,23 @@ else:
         && echo "$ref: resumed ($why)" >&2 || true
     fi
   done
-  active="$("$ENSO_BIN" task list --project "$ENSO_PROJECT" --workspace "$ENSO_WORKSPACE" --json \
-    | python3 -c 'import json, sys
-tasks = json.load(sys.stdin)
-print(sum(1 for t in tasks if t.get("stage") not in ("backlog", "blocked", "done", "cancelled")))')"
-  room=$(( WORKFLOW_WIP_LIMIT - active ))
-  (( room < 0 )) && room=0
-  (( room < LORE_MAX_NEW )) && LORE_MAX_NEW=$room
-  export LORE_MAX_NEW
   # Remote workers: stop sandboxes whose task has moved on (best effort).
   if [ -x "$HOME/.local/bin/enso-worker" ] && [ -s "$HOME/.config/enso-agent/worker-jobs" ]; then
     "$HOME/.local/bin/enso-worker" sweep >&2 || true
   fi
+  exit 0
+fi
+
+if [ "$cmd" = dispatch ]; then
+  # New tasks start from the local base branch: keep it at origin's.
+  sync_base || true
+  counts="$("$ENSO_BIN" task list --project "$ENSO_PROJECT" --workspace "$ENSO_WORKSPACE" --json \
+    | python3 "$here/queue_health.py" counts)"
+  read -r active waiting <<<"$counts"
+  room=$(( WORKFLOW_WIP_LIMIT - active ))
+  (( room < 0 )) && room=0
+  (( room < LORE_MAX_NEW )) && LORE_MAX_NEW=$room
+  export LORE_MAX_NEW
 fi
 [ "$cmd" = dispatch ] || exec python3 "$here/lore_bridge.py" "$cmd"
 # A crash in dispatch repeats every tick: tell the operator in one line, once a day per
