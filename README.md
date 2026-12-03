@@ -232,3 +232,9 @@ restart. It is a guard, not a sandbox: a script that writes files itself is not 
 | `lib/enso-web.sh` | VM | enso web viewer (`enso-web.service`) on :8000 → `https://<vm>.exe.xyz/`, private via exe.dev share |
 | `templates/` | VM | house `AGENTS.md` section, channel and operator workspace `AGENTS.md`, operator note |
 | `AGENTS.md` / `CLAUDE.md` | VM agent | runbook for an agent doing the setup |
+
+### Development access in Vercel build sandboxes
+
+Fresh build sandboxes and replacement check sandboxes install the VM's Vercel CLI version. The manager reads build profiles from `~/.config/enso-agent/build-access/<workspace>/<project-key>/*.json`. Each owner-only file contains the expected GitHub `repo` and an `env` object with string values. Install profiles in this VM directory with mode 600. Use the client application's project and developer credentials for CLI access. The worker manager's Vercel identity controls the shared sandbox pool.
+
+The worker loads `default.json` for setup, agent turns and checks. A monorepo can have additional profiles such as `api.json`. Run a command with that profile using `( . /vercel/run/access/api.env && your-command )`. Profile changes apply to newly created sandboxes. Project maintainers should update the VM profile when its credentials rotate.

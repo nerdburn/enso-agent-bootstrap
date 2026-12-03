@@ -20,6 +20,11 @@ your specification; the request is background.
    expected behavior changes and cover regressions. Run the relevant tests before handoff.
 6. Stop any dev server, watcher, or browser you started before you hand off.
 
+In a Vercel build sandbox, the default project environment is loaded at startup.
+List profile filenames with `ls /vercel/run/access/*.env` and load the one for the app
+or staging environment in a subshell, for example `( . /vercel/run/access/api.env && npm test )`.
+Keep secret values out of output and Git.
+
 After you hand off, Enso runs the required checks. If one fails you get its output: fix the
 cause and hand off again.
 

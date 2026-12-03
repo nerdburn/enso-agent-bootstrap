@@ -35,6 +35,7 @@ import os
 import re
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -261,6 +262,8 @@ def project_setup(worktree: str) -> str:
 def sandbox_access(repo: str, stage: str) -> tuple[list[str], dict[str, str]]:
     flags = ["--allowed-domain", "*", "--request-header-from-env", "github.com:Authorization=WORKER_GH_AUTH"]
     headers = {"WORKER_GH_AUTH": gh_auth_header()}
+    if stage == "build":
+        flags.append("--non-persistent")
     if stage == "build" and repo.casefold() == CFG.get("WORKER_SENDGRID_REPO", "").casefold():
         key = os.environ.get("SENDGRID_API_KEY")
         if key:
@@ -282,6 +285,63 @@ def github_repo(worktree: str) -> str:
     return match.group(1)
 
 
+def ensure_vercel_cli(name: str) -> None:
+    version = subprocess.check_output(["vercel", "--version"], text=True, stderr=subprocess.DEVNULL).strip()
+    if not re.fullmatch(r"(?:Vercel CLI )?\d+\.\d+\.\d+", version):
+        raise RuntimeError("cannot determine the VM's Vercel CLI version")
+    sh(name, "command -v vercel >/dev/null || "
+             f"sudo npm install --global --prefix /usr/local vercel@{version.split()[-1]} >/dev/null", timeout="5m")
+
+
+def build_profiles(worktree: str, repo: str) -> dict[str, str]:
+    """Collect only profiles belonging to the exact workspace, project and Git origin."""
+    tree = Path(worktree).resolve()
+    home = Path(os.environ.get("ENSO_HOME") or HOME / ".enso")
+    try:
+        workspace, projects, key, worktrees, _ = tree.relative_to(home / "workspaces").parts
+    except ValueError:
+        return {}
+    if (projects, worktrees) != ("projects", ".worktrees"):
+        return {}
+    profiles = {}
+    for path in sorted((CONFIG / "build-access" / workspace / key).glob("*.json")):
+        info = path.lstat()
+        if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", path.stem):
+            raise RuntimeError("invalid build access profile name")
+        if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077 or info.st_uid != os.getuid():
+            raise RuntimeError("build access profile must be an owner-only regular file")
+        profile = json.loads(path.read_text())
+        if profile.get("repo", "").casefold() != repo.casefold() or not isinstance(profile.get("env"), dict):
+            raise RuntimeError("build access profile does not match this repository")
+        exports = []
+        for k, v in profile["env"].items():
+            if not re.fullmatch(r"[A-Z][A-Z0-9_]*", k) or not isinstance(v, str) or "\x00" in v:
+                raise RuntimeError("invalid build environment entry")
+            exports.append(f"export {k}={shlex.quote(v)}\n")
+        profiles[path.stem + ".env"] = "".join(exports)
+    return profiles
+
+
+def provision_build(name: str, worktree: str, repo: str) -> None:
+    # The caller just created this sandbox. Never introduce secrets into an adopted box.
+    ensure_vercel_cli(name)
+    profiles = build_profiles(worktree, repo)
+    if not profiles:
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        for filename, exports in profiles.items():
+            source = Path(tmp) / filename
+            source.write_text(exports)
+            source.chmod(0o600)
+        archive = Path(tmp) / "profiles.tgz"
+        subprocess.run(["tar", "-czf", str(archive), "-C", tmp, *profiles], check=True)
+        sh(name, f"sudo install -d -o $(id -u) -g $(id -g) -m 700 {RUN}/access")
+        vercel("copy", str(archive), f"{name}:{RUN}/access/profiles.tgz")
+        sh(name, f"cd {RUN}/access && tar -xzf profiles.tgz && rm profiles.tgz && "
+                 f"echo '[ ! -r {RUN}/access/default.env ] || . {RUN}/access/default.env' "
+                 "| sudo tee /etc/profile.d/enso-build.sh >/dev/null")
+
+
 def create(name: str, task: str, stage: str, run_id: str, worktree: str) -> None:
     head = git(worktree, "rev-parse", "HEAD")
     branch = git(worktree, "branch", "--show-current") or f"enso/{task}"
@@ -292,6 +352,12 @@ def create(name: str, task: str, stage: str, run_id: str, worktree: str) -> None
     vercel("create", "--name", name, "--timeout", CFG["WORKER_TIMEOUT"], "--vcpus", CFG["WORKER_VCPUS"],
            "--tag", f"task={task}", "--tag", f"stage={stage}", "--tag", f"run={run_id}",
            *access, env=headers)
+    if stage == "build":
+        try:
+            provision_build(name, worktree, repo)
+        except Exception:
+            vercel("stop", name, check=False)
+            raise
     with tempfile.TemporaryDirectory() as tmp:
         t = Path(tmp)
         (t / "bin").mkdir()
@@ -565,6 +631,7 @@ def cmd_check(command: list[str]) -> int:
         access, headers = sandbox_access(repo, "build")
         vercel("create", "--name", name, "--timeout", "20m", "--vcpus", CFG["WORKER_VCPUS"], *access, env=headers)
         try:
+            provision_build(name, worktree, repo)
             vercel("copy", bundle, f"{name}:/tmp/candidate.bundle")
             setup = project_setup(worktree) or CFG["WORKER_SETUP"]
             sh(name, f"sudo mkdir -p {REPO} && sudo chown $(id -u):$(id -g) {REPO} && "
