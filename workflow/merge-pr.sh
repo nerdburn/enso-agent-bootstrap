@@ -13,12 +13,36 @@ cd "${ENSO_TASK_DIR:?merge needs the task worktree}"
 
 pr="$(state "$ENSO_TASK" pr)"; approved="$(state "$ENSO_TASK" head)"
 [ -n "$pr" ] || result block "No pull request is recorded for $ENSO_TASK; publish has not run."
+view() { gh pr view "$pr" -R "$WORKFLOW_REPO" --json "$1" --jq "$2"; }
+check_base() {
+  local base
+  base="$(view baseRefName .baseRefName)"
+  [ "$base" = "$WORKFLOW_BASE" ] || result block "$pr targets $base. Task merges must go into $WORKFLOW_BASE; check the base and review the resulting diff."
+}
+check_base
+pr_state="$(view state .state)"
+if [ "$pr_state" = MERGED ]; then
+  merged="$(view mergeCommit .mergeCommit.oid)"
+  [[ "$merged" =~ ^[0-9a-f]{40}$ ]] || result block "GitHub has not reported the merge commit for $pr."
+  if [ "$(view headRefOid .headRefOid)" != "$approved" ]; then
+    # A person integrated a newer head outside Enso. Require their receipt for this
+    # exact merge before marking the task done on the strength of the earlier review.
+    if ! "$ENSO_BIN" task show "$ENSO_TASK" --workspace "$ENSO_WORKSPACE" --json | python3 -c '
+import json, sys
+refs = json.load(sys.stdin)["refs"]
+sys.exit(0 if {"kind": "commit", "value": sys.argv[1]} in refs else 1)
+' "$merged"; then
+      result block "$pr merged with a changed head. Verify the integration and record merge commit $merged on the task."
+    fi
+  fi
+  "$ENSO_BIN" task ref "$ENSO_TASK" commit "$merged" --workspace "$ENSO_WORKSPACE" >/dev/null
+  result advance "Verified $pr already merged into $WORKFLOW_BASE as ${merged:0:8}." "Merge commit: $merged"
+fi
+[ "$pr_state" = OPEN ] || result block "$pr is not open ($pr_state)."
+
 candidate="$(git rev-parse HEAD)"
 [ "$candidate" = "$approved" ] \
   || result block "The worktree is at ${candidate:0:8} but ${approved:0:8} was published; publish again before merging."
-
-view() { gh pr view "$pr" -R "$WORKFLOW_REPO" --json "$1" --jq "$2"; }
-[ "$(view state .state)" = OPEN ] || result block "$pr is not open ($(view state .state))."
 # Work that must never merge (a preview or workshop branch): the PM brief says "Do not
 # merge". The approval stands; a person decides what happens to the pull request.
 if stage_output "$ENSO_TASK" pm | grep -qi 'do not merge'; then
@@ -56,13 +80,25 @@ PY
   esac
 done
 
-case "$(view mergeable .mergeable)" in
-  CONFLICTING) result return "$pr conflicts with $WORKFLOW_BASE. Rebase onto $WORKFLOW_BASE in Build and resolve; the change then needs review and approval again." ;;
-esac
+check_conflicts() {
+  local mergeable attempt
+  for attempt in 1 2 3 4 5; do
+    mergeable="$(view mergeable .mergeable)"
+    case "$mergeable" in
+      CONFLICTING) result return "$pr conflicts with $WORKFLOW_BASE. Resolve the conflicts in Build and submit the updated head for review." ;;
+      UNKNOWN) [ "$attempt" = 5 ] || sleep 2 ;;
+      *) break ;;
+    esac
+  done
+}
+check_conflicts
 
 gh pr ready "$pr" -R "$WORKFLOW_REPO" >/dev/null 2>&1 || true
-gh pr merge "$pr" -R "$WORKFLOW_REPO" --merge --match-head-commit "$approved" >&2 \
-  || result block "GitHub refused to merge $pr at ${approved:0:8}; a person should look."
+check_base
+if ! detail="$(gh pr merge "$pr" -R "$WORKFLOW_REPO" --merge --match-head-commit "$approved" 2>&1)"; then
+  check_conflicts
+  result block "GitHub refused to merge $pr at ${approved:0:8}. $(gist "$detail")"
+fi
 merged="$(view mergeCommit .mergeCommit.oid)"
 "$ENSO_BIN" task ref "$ENSO_TASK" commit "$merged" --workspace "$ENSO_WORKSPACE" >/dev/null 2>&1 || true
 result advance "Merged $pr into $WORKFLOW_BASE as ${merged:0:8}." "Merged $pr
